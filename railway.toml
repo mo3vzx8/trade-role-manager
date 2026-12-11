@@ -1,0 +1,19 @@
+[build]
+builder = "NIXPACKS"
+
+[deploy]
+startCommand = "python main.py"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+
+[env]
+# These will be set in Railway dashboard, not in code
+# DISCORD_TOKEN = ""
+# GUILD_ID = ""
+# ROLE_CHANNEL_ID = ""
+# FEEDBACK_CHANNEL_ID = ""
+# CHAT_CHANNEL_ID = ""
+# BUYER_ROLE_NAME = "Buyer"
+# SELLER_ROLE_NAME = "Seller"
+# DATABASE_PATH = "trade_roles.sqlite3"
+# SERIAL_PREFIX = "TRD"
