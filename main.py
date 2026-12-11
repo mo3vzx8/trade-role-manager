@@ -1168,6 +1168,40 @@ async def vouches(
     )
 
 
+@bot.tree.command(
+    name="clear",
+    description="Delete a number of recent messages in this channel."
+)
+@app_commands.describe(
+    amount="Number of messages to delete (1-500)"
+)
+@app_commands.checks.has_permissions(manage_messages=True)
+async def clear_cmd(
+    interaction: discord.Interaction,
+    amount: app_commands.Range[int, 1, 500]
+):
+    if interaction.guild is None or not isinstance(interaction.channel, discord.TextChannel):
+        await interaction.response.send_message("Use in a text channel.", ephemeral=True)
+        return
+
+    await interaction.response.defer(ephemeral=True)
+
+    try:
+        deleted = await interaction.channel.purge(limit=amount)
+        deleted_count = len(deleted)
+    except (discord.Forbidden, discord.HTTPException):
+        await interaction.followup.send(
+            "I don't have permission to delete messages here.",
+            ephemeral=True
+        )
+        return
+
+    await interaction.followup.send(
+        f"Deleted {deleted_count} message(s).",
+        ephemeral=True
+    )
+
+
 # -------------------- Recovery commands --------------------
 
 @bot.tree.command(
