@@ -88,10 +88,15 @@ def init_database():
             ON vouches (guild_id, target_user_id, created_at DESC)
         """)
         db.execute("""
-            CREATE TABLE IF NOT EXISTS vouch_backfill_done (
-                channel_id INTEGER PRIMARY KEY,
-                completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            CREATE TABLE IF NOT EXISTS filtered_words (
+                guild_id INTEGER NOT NULL,
+                word TEXT NOT NULL,
+                PRIMARY KEY (guild_id, word)
             )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_filtered_words_guild
+            ON filtered_words (guild_id)
         """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS account_age_alerts (
@@ -788,13 +793,94 @@ async def on_member_join(member: discord.Member):
                         pass
 
 
+# -------------------- Filter system --------------------
+
+def is_filtered(guild_id: int, content: str):
+    words = content.casefold().split()
+    with db_connect() as db:
+        rows = db.execute(
+            "SELECT word FROM filtered_words WHERE guild_id = ?",
+            (guild_id,),
+        ).fetchall()
+        forbidden = {row["word"].casefold() for row in rows}
+
+    return any(word in forbidden for word in words)
+
+
+@bot.tree.command(
+    name="filter",
+    description="Manage filtered words that cause messages to be deleted."
+)
+@app_commands.describe(
+    action="add, remove, or list",
+    word="The word to filter (for add/remove)"
+)
+@app_commands.choices(action=[
+    app_commands.Choice(name="Add", value="add"),
+    app_commands.Choice(name="Remove", value="remove"),
+    app_commands.Choice(name="List", value="list"),
+])
+@app_commands.checks.has_permissions(manage_messages=True)
+async def filter_cmd(
+    interaction: discord.Interaction,
+    action: str,
+    word: str = None
+):
+    if interaction.guild is None:
+        await interaction.response.send_message("Use in server.", ephemeral=True)
+        return
+
+    guild_id = interaction.guild.id
+
+    if action == "list":
+        with db_connect() as db:
+            rows = db.execute(
+                "SELECT word FROM filtered_words WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchall()
+
+        words = [row["word"] for row in rows]
+        await interaction.response.send_message(
+            f"Filtered words: {', '.join(words) if words else 'None'}",
+            ephemeral=True
+        )
+
+    elif action in ["add", "remove"] and word:
+        word = word.strip().casefold()
+        with db_connect() as db:
+            if action == "add":
+                db.execute(
+                    "INSERT OR IGNORE INTO filtered_words (guild_id, word) VALUES (?, ?)",
+                    (guild_id, word)
+                )
+            else:
+                db.execute(
+                    "DELETE FROM filtered_words WHERE guild_id = ? AND word = ?",
+                    (guild_id, word)
+                )
+        await interaction.response.send_message(
+            f"Word '{word}' {action}ed.", ephemeral=True
+        )
+    else:
+        await interaction.response.send_message("Invalid usage.", ephemeral=True)
+
+
 # -------------------- Vouches system --------------------
+
 
 @bot.event
 async def on_message(message: discord.Message):
 
     if message.author.bot or message.guild is None:
         return
+
+    # Check for filtered words.
+    if is_filtered(message.guild.id, message.content):
+        try:
+            await message.delete()
+            return
+        except (discord.Forbidden, discord.HTTPException):
+            pass
 
     # Role registration trigger.
     if not ROLE_CHANNEL_ID or message.channel.id == ROLE_CHANNEL_ID:
