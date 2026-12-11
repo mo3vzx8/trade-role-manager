@@ -813,7 +813,7 @@ def is_filtered(guild_id: int, content: str):
 )
 @app_commands.describe(
     action="add, remove, or list",
-    word="The word to filter (for add/remove)"
+    word="Word(s) to filter - space separated for multiple words"
 )
 @app_commands.choices(action=[
     app_commands.Choice(name="Add", value="add"),
@@ -824,8 +824,9 @@ def is_filtered(guild_id: int, content: str):
 async def filter_cmd(
     interaction: discord.Interaction,
     action: str,
-    word: str = None
+    word: str = None,
 ):
+    words = [w.casefold() for w in word.split()] if word else []
     if interaction.guild is None:
         await interaction.response.send_message("Use in server.", ephemeral=True)
         return
@@ -839,27 +840,27 @@ async def filter_cmd(
                 (guild_id,),
             ).fetchall()
 
-        words = [row["word"] for row in rows]
+        all_words = [row["word"] for row in rows]
         await interaction.response.send_message(
-            f"Filtered words: {', '.join(words) if words else 'None'}",
+            f"Filtered words: {', '.join(all_words) if all_words else 'None'}",
             ephemeral=True
         )
 
     elif action in ["add", "remove"] and word:
-        word = word.strip().casefold()
         with db_connect() as db:
             if action == "add":
-                db.execute(
+                db.executemany(
                     "INSERT OR IGNORE INTO filtered_words (guild_id, word) VALUES (?, ?)",
-                    (guild_id, word)
+                    [(guild_id, w) for w in words],
                 )
             else:
-                db.execute(
+                db.executemany(
                     "DELETE FROM filtered_words WHERE guild_id = ? AND word = ?",
-                    (guild_id, word)
+                    [(guild_id, w) for w in words],
                 )
+        verb = "Added" if action == "add" else "Removed"
         await interaction.response.send_message(
-            f"Word '{word}' {action}ed.", ephemeral=True
+            f"{verb}: {', '.join(words)}", ephemeral=True
         )
     else:
         await interaction.response.send_message("Invalid usage.", ephemeral=True)
