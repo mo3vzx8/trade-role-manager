@@ -44,6 +44,8 @@ registration_lock = asyncio.Lock()
 # -------------------- Database --------------------
 
 def db_connect():
+    parent = os.path.dirname(os.path.abspath(DATABASE_PATH))
+    os.makedirs(parent, exist_ok=True)
     connection = sqlite3.connect(DATABASE_PATH)
     connection.row_factory = sqlite3.Row
     return connection

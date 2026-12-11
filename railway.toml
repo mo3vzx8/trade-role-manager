@@ -15,5 +15,5 @@ restartPolicyMaxRetries = 10
 # CHAT_CHANNEL_ID = ""
 # BUYER_ROLE_NAME = "Buyer"
 # SELLER_ROLE_NAME = "Seller"
-# DATABASE_PATH = "trade_roles.sqlite3"
+# DATABASE_PATH = "/data/trade_roles.sqlite3"  (with a Railway Volume mounted at /data)
 # SERIAL_PREFIX = "TRD"
