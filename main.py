@@ -381,8 +381,8 @@ class RoleSelectionView(discord.ui.View):
 
                 await interaction.response.send_message(
                     "You are already registered!\n"
-                    "To restore your previously registered role(s), "
-                    "use `/recover` and enter your original serial number.\n"
+                    "Use `/myserial` to get your serial privately (DM), "
+                    "then `/recover` to restore your roles.\n"
                     "You cannot create a second role registration.",
                     ephemeral=True
                 )
@@ -414,24 +414,33 @@ class RoleSelectionView(discord.ui.View):
                     f"• **{role.name}**" for role in roles
                 )
 
-                embed = discord.Embed(
-                    title="✅ Role Successfully Assigned",
-                    description=(
-                        "Your roles have been successfully assigned!\n\n"
-                        f"**Your Assigned Role(s):**\n{role_lines}\n\n"
-                        "**And this is your serial number:**\n"
+                serial_sent = False
+                try:
+                    await member.send(
+                        f"✅ **Role assigned in {member.guild.name}!**\n"
+                        f"**Your role(s):**\n{role_lines}\n\n"
+                        "**Your serial number:**\n"
                         f"```{serial}```\n"
-                        "Keep this serial number safe. You may need it "
-                        "to recover your role(s) if any issue occurs.\n\n"
-                        "✅ **Done!**"
-                    ),
-                    color=discord.Color.green()
-                )
+                        "Keep this serial safe. You may need it to "
+                        "recover your role(s) if any issue occurs."
+                    )
+                    serial_sent = True
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
 
-                await interaction.response.send_message(
-                    embed=embed,
-                    ephemeral=True
-                )
+                if serial_sent:
+                    await interaction.response.send_message(
+                        "✅ Your roles have been assigned!\n"
+                        "Your serial number was sent to you privately (DM).",
+                        ephemeral=True
+                    )
+                else:
+                    await interaction.response.send_message(
+                        "✅ Your roles have been assigned!\n"
+                        "I couldn't DM you. Open your DMs and use `/myserial` "
+                        "to get your serial privately.",
+                        ephemeral=True
+                    )
 
                 # React to the public role-selection message after success.
                 if interaction.message is not None:
@@ -709,8 +718,9 @@ async def on_member_join(member: discord.Member):
             await member.send(
                 f"Welcome back to **{member.guild.name}**!\n"
                 "Your previous trade-role registration is saved.\n"
-                "To restore your role(s), use `/recover` in the server "
-                "and enter your original serial number."
+                f"Your serial: `{record['serial']}`\n"
+                "Use `/recover` in the server with this serial "
+                "to restore your role(s)."
             )
         except (discord.Forbidden, discord.HTTPException):
             pass
@@ -899,8 +909,8 @@ async def on_message(message: discord.Message):
 
                 await message.channel.send(
                     f"{message.author.mention} **You are already registered!**\n"
-                    "To restore your previous role(s), use `/recover` "
-                    "and enter your original serial number.\n"
+                    "Use `/myserial` to get your serial privately (DM), "
+                    "then `/recover` to restore your role(s).\n"
                     "A new role registration is not allowed.",
                     allowed_mentions=discord.AllowedMentions(users=True)
                 )
@@ -1363,12 +1373,23 @@ async def myserial(interaction: discord.Interaction):
         else (record["roles"] or "No roles saved")
     )
 
-    await interaction.response.send_message(
-        f"**Your serial:** `{record['serial']}`\n"
-        f"**Saved roles:** {role_text}\n"
-        "Keep your serial private.",
-        ephemeral=True
-    )
+    try:
+        await interaction.user.send(
+            f"**Your serial in {interaction.guild.name}:** "
+            f"`{record['serial']}`\n"
+            f"**Saved roles:** {role_text}\n"
+            "Keep your serial private."
+        )
+        await interaction.response.send_message(
+            "✅ Your serial was sent to your DMs.",
+            ephemeral=True
+        )
+    except (discord.Forbidden, discord.HTTPException):
+        await interaction.response.send_message(
+            "I couldn't DM you. Open your server DMs from this bot "
+            "and try again.",
+            ephemeral=True
+        )
 
 
 # -------------------- Start bot --------------------
