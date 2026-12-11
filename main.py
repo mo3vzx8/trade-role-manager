@@ -583,7 +583,6 @@ async def backfill_old_vouches():
     _backfill_running = True
     total_messages = 0
     saved_vouches = 0
-    reacted = 0
 
     try:
         print(f"[backfill] Scanning feedback channel {channel.id} history...", flush=True)
@@ -600,13 +599,6 @@ async def backfill_old_vouches():
 
             if save_vouch(message, target):
                 saved_vouches += 1
-
-            if reacted < 500:
-                try:
-                    await message.add_reaction("✅")
-                    reacted += 1
-                except (discord.Forbidden, discord.HTTPException):
-                    pass
 
             if total_messages % BACKFILL_BATCH_SIZE == 0:
                 print(
