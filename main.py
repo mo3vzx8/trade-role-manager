@@ -88,6 +88,12 @@ def init_database():
             ON vouches (guild_id, target_user_id, created_at DESC)
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS vouch_backfill_done (
+                channel_id INTEGER PRIMARY KEY,
+                completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS account_age_alerts (
                 guild_id INTEGER NOT NULL,
                 user_id INTEGER NOT NULL,
@@ -495,11 +501,150 @@ class RoleSelectionView(discord.ui.View):
         )
 
 
+# -------------------- Vouch backfill --------------------
+
+BACKFILL_BATCH_SIZE = 50
+
+_backfill_running = False
+
+
+def vouch_target_from_message(message: discord.Message):
+    """Return the single vouched member, or None if the message is not a vouch."""
+    if message.author.bot or not message.content.strip():
+        return None
+
+    unique_targets = {
+        member.id: member
+        for member in message.mentions
+        if isinstance(member, discord.Member)
+        and not member.bot
+        and member.id != message.author.id
+    }
+
+    if len(unique_targets) != 1:
+        return None
+
+    return next(iter(unique_targets.values()))
+
+
+def save_vouch(message: discord.Message, target: discord.Member):
+    """Insert the vouch if it is new and return True when a row was added."""
+    with db_connect() as db:
+        cursor = db.execute(
+            """
+            INSERT OR IGNORE INTO vouches
+            (
+                guild_id,
+                target_user_id,
+                voucher_user_id,
+                channel_id,
+                message_id,
+                message_content,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                message.guild.id,
+                target.id,
+                message.author.id,
+                message.channel.id,
+                message.id,
+                message.content[:4000],
+                message.created_at.isoformat(),
+                message.created_at.isoformat(),
+            ),
+        )
+        return cursor.rowcount > 0
+
+
+async def backfill_old_vouches():
+    """Scan the full feedback history once and store every historical vouch."""
+    global _backfill_running
+
+    if _backfill_running or not FEEDBACK_CHANNEL_ID:
+        return
+
+    with db_connect() as db:
+        done = db.execute(
+            "SELECT 1 FROM vouch_backfill_done WHERE channel_id = ?",
+            (FEEDBACK_CHANNEL_ID,),
+        ).fetchone()
+
+    if done:
+        return
+
+    channel = bot.get_channel(FEEDBACK_CHANNEL_ID)
+    if channel is None:
+        print("[backfill] Feedback channel not found in cache yet.", flush=True)
+        return
+
+    _backfill_running = True
+    total_messages = 0
+    saved_vouches = 0
+    reacted = 0
+
+    try:
+        print(f"[backfill] Scanning feedback channel {channel.id} history...", flush=True)
+
+        async for message in channel.history(
+            limit=None,
+            oldest_first=True,
+        ):
+            total_messages += 1
+
+            target = vouch_target_from_message(message)
+            if target is None:
+                continue
+
+            if save_vouch(message, target):
+                saved_vouches += 1
+
+            if reacted < 500:
+                try:
+                    await message.add_reaction("✅")
+                    reacted += 1
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
+
+            if total_messages % BACKFILL_BATCH_SIZE == 0:
+                print(
+                    f"[backfill] Checked {total_messages} message(s), "
+                    f"saved {saved_vouches} vouch(es) so far...",
+                    flush=True,
+                )
+
+        with db_connect() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO vouch_backfill_done (channel_id) VALUES (?)",
+                (FEEDBACK_CHANNEL_ID,),
+            )
+
+        print(
+            f"[backfill] Done. Checked {total_messages} message(s), "
+            f"stored {saved_vouches} historical vouch(es).",
+            flush=True,
+        )
+
+    except discord.Forbidden:
+        print(
+            "[backfill] Missing access to the feedback channel history "
+            "(need View Channel / Read Message History).",
+            flush=True,
+        )
+    except discord.HTTPException as error:
+        print(f"[backfill] Failed: {error}", flush=True)
+    finally:
+        _backfill_running = False
+
+
 # -------------------- Bot events --------------------
 
 @bot.event
 async def on_ready():
     init_database()
+    asyncio.create_task(backfill_old_vouches())
 
     try:
         if GUILD_ID:
@@ -533,10 +678,10 @@ async def on_ready():
             )
 
     except discord.HTTPException as error:
-        print(f"Command sync failed: {error}")
+        print(f"Command sync failed: {error}", flush=True)
 
-    print(f"Logged in as {bot.user} (ID: {bot.user.id})")
-    print("Trade Role Manager is ready.")
+    print(f"Logged in as {bot.user} (ID: {bot.user.id})", flush=True)
+    print("Trade Role Manager is ready.", flush=True)
 
 
 @bot.event
@@ -699,44 +844,10 @@ async def on_message(message: discord.Message):
         and message.channel.id == FEEDBACK_CHANNEL_ID
     ):
 
-        mentioned_members = [
-            member
-            for member in message.mentions
-            if not member.bot and member.id != message.author.id
-        ]
+        target = vouch_target_from_message(message)
 
-        unique_targets = {
-            member.id: member
-            for member in mentioned_members
-        }
-
-        if len(unique_targets) == 1 and message.content.strip():
-
-            target = next(iter(unique_targets.values()))
-
-            with db_connect() as db:
-                db.execute(
-                    """
-                    INSERT OR IGNORE INTO vouches
-                    (
-                        guild_id,
-                        target_user_id,
-                        voucher_user_id,
-                        channel_id,
-                        message_id,
-                        message_content
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        message.guild.id,
-                        target.id,
-                        message.author.id,
-                        message.channel.id,
-                        message.id,
-                        message.content[:4000]
-                    )
-                )
+        if target is not None:
+            save_vouch(message, target)
 
             # React to feedback once it qualifies as a saved vouch.
             try:
