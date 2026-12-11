@@ -946,30 +946,39 @@ def build_shop_embed(message: discord.Message, kind: str):
     content = message.content.strip()
 
     if kind == "buy":
-        title = "🛒 طلب شراء"
+        title = "طلب شراء"
         role_label = "الشاري"
         color = discord.Color.green()
         footer = "Buy Shop • Trade Manager"
     else:
-        title = "🏷️ عرض للبيع"
+        title = "عرض للبيع"
         role_label = "البائع"
         color = discord.Color.gold()
         footer = "Sell Shop • Trade Manager"
 
-    lines = [f"**{role_label}:** {message.author.mention}"]
-    if content:
-        lines.append(content)
-
     embed = discord.Embed(
         title=title,
-        description="\n\n".join(lines)[:4096],
         color=color,
         timestamp=message.created_at,
     )
+
     embed.set_author(
         name=message.author.display_name,
         icon_url=message.author.display_avatar.url,
     )
+
+    embed.add_field(
+        name=role_label,
+        value=message.author.mention,
+        inline=False,
+    )
+
+    if content:
+        embed.add_field(
+            name="الوصف",
+            value=content[:1024],
+            inline=False,
+        )
 
     for attachment in message.attachments:
         if attachment.content_type and attachment.content_type.startswith("image/"):
@@ -982,9 +991,12 @@ def build_shop_embed(message: discord.Message, kind: str):
 
 async def handle_shop_message(message: discord.Message, kind: str):
     files = []
+    image_count = 0
     for attachment in message.attachments:
         if attachment.content_type and attachment.content_type.startswith("image/"):
-            continue
+            image_count += 1
+            if image_count == 1:
+                continue
         try:
             data = await attachment.read()
         except discord.HTTPException:
