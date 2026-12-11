@@ -946,18 +946,24 @@ def build_shop_embed(message: discord.Message, kind: str):
     content = message.content.strip()
 
     if kind == "buy":
-        title = "طلب شراء"
-        role_label = "الشاري"
+        title = "Buying Request"
+        role_label = "Buyer"
         color = discord.Color.green()
         footer = "Buy Shop • Trade Manager"
     else:
-        title = "عرض للبيع"
-        role_label = "البائع"
+        title = "For Sale"
+        role_label = "Seller"
         color = discord.Color.gold()
         footer = "Sell Shop • Trade Manager"
 
+    if content:
+        description = f"# {content[:1000]}"
+    else:
+        description = None
+
     embed = discord.Embed(
         title=title,
+        description=description,
         color=color,
         timestamp=message.created_at,
     )
@@ -972,13 +978,6 @@ def build_shop_embed(message: discord.Message, kind: str):
         value=message.author.mention,
         inline=False,
     )
-
-    if content:
-        embed.add_field(
-            name="الوصف",
-            value=content[:1024],
-            inline=False,
-        )
 
     for attachment in message.attachments:
         if attachment.content_type and attachment.content_type.startswith("image/"):
