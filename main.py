@@ -1,5 +1,6 @@
 
 import os
+import io
 import secrets
 import sqlite3
 import string
@@ -105,6 +106,14 @@ def init_database():
                 account_created_at TEXT NOT NULL,
                 alerted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (guild_id, user_id)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS shop_channels (
+                guild_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                PRIMARY KEY (guild_id, channel_id)
             )
         """)
 
@@ -876,6 +885,125 @@ async def filter_cmd(
         await interaction.response.send_message("Invalid usage.", ephemeral=True)
 
 
+# -------------------- Shop system --------------------
+
+def shop_kind_for_channel(guild_id: int, channel_id: int):
+    with db_connect() as db:
+        row = db.execute(
+            "SELECT kind FROM shop_channels WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        ).fetchone()
+    return row["kind"] if row else None
+
+
+def save_shop_channel(guild_id: int, channel_id: int, kind: str):
+    with db_connect() as db:
+        db.execute(
+            """
+            INSERT INTO shop_channels (guild_id, channel_id, kind)
+            VALUES (?, ?, ?)
+            ON CONFLICT (guild_id, channel_id) DO UPDATE SET kind = excluded.kind
+            """,
+            (guild_id, channel_id, kind),
+        )
+
+
+@bot.tree.command(
+    name="buy",
+    description="Add a channel as a Buy Shop channel."
+)
+@app_commands.describe(channel="The channel to mark as Buy Shop")
+@app_commands.checks.has_permissions(manage_channels=True)
+async def buy_cmd(interaction: discord.Interaction, channel: discord.TextChannel):
+    if interaction.guild is None:
+        await interaction.response.send_message("Use in server.", ephemeral=True)
+        return
+    save_shop_channel(interaction.guild.id, channel.id, "buy")
+    await interaction.response.send_message(
+        f"{channel.mention} is now a **Buy Shop** channel.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(
+    name="sell",
+    description="Add a channel as a Sell Shop channel."
+)
+@app_commands.describe(channel="The channel to mark as Sell Shop")
+@app_commands.checks.has_permissions(manage_channels=True)
+async def sell_cmd(interaction: discord.Interaction, channel: discord.TextChannel):
+    if interaction.guild is None:
+        await interaction.response.send_message("Use in server.", ephemeral=True)
+        return
+    save_shop_channel(interaction.guild.id, channel.id, "sell")
+    await interaction.response.send_message(
+        f"{channel.mention} is now a **Sell Shop** channel.",
+        ephemeral=True,
+    )
+
+
+def build_shop_embed(message: discord.Message, kind: str):
+    content = message.content.strip()
+
+    if kind == "buy":
+        title = "🛒 طلب شراء"
+        role_label = "الشاري"
+        color = discord.Color.green()
+        footer = "Buy Shop • Trade Manager"
+    else:
+        title = "🏷️ عرض للبيع"
+        role_label = "البائع"
+        color = discord.Color.gold()
+        footer = "Sell Shop • Trade Manager"
+
+    lines = [f"**{role_label}:** {message.author.mention}"]
+    if content:
+        lines.append(content)
+
+    embed = discord.Embed(
+        title=title,
+        description="\n\n".join(lines)[:4096],
+        color=color,
+        timestamp=message.created_at,
+    )
+    embed.set_author(
+        name=message.author.display_name,
+        icon_url=message.author.display_avatar.url,
+    )
+
+    for attachment in message.attachments:
+        if attachment.content_type and attachment.content_type.startswith("image/"):
+            embed.set_image(url=attachment.url)
+            break
+
+    embed.set_footer(text=footer)
+    return embed
+
+
+async def handle_shop_message(message: discord.Message, kind: str):
+    files = []
+    for attachment in message.attachments:
+        if attachment.content_type and attachment.content_type.startswith("image/"):
+            continue
+        try:
+            data = await attachment.read()
+        except discord.HTTPException:
+            continue
+        files.append(discord.File(io.BytesIO(data), filename=attachment.filename))
+
+    embed = build_shop_embed(message, kind)
+
+    try:
+        await message.channel.send(embed=embed, files=files)
+    except (discord.Forbidden, discord.HTTPException):
+        return
+
+    try:
+        await message.delete()
+    except (discord.Forbidden, discord.HTTPException):
+        pass
+
+
 # -------------------- Vouches system --------------------
 
 
@@ -892,6 +1020,12 @@ async def on_message(message: discord.Message):
             return
         except (discord.Forbidden, discord.HTTPException):
             pass
+
+    # Shop channels: convert the message to a nice embed.
+    shop_kind = shop_kind_for_channel(message.guild.id, message.channel.id)
+    if shop_kind:
+        await handle_shop_message(message, shop_kind)
+        return
 
     # Role registration trigger.
     if not ROLE_CHANNEL_ID or message.channel.id == ROLE_CHANNEL_ID:
